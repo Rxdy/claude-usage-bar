@@ -1,0 +1,63 @@
+{
+	"name": "claude-usage-bar",
+	"displayName": "Claude Usage Bar",
+	"description": "Contexte, limite 5 h, limite semaine, limite de la semaine (lues comme le fait Claude Code) et sous-agents utilisés de Claude Code dans la barre d'état, et un bouton « /clear possible » (recap de la session) à partir d'un seuil de contexte.",
+	"version": "0.8.0",
+	"publisher": "local",
+	"engines": {
+		"vscode": "^1.80.0"
+	},
+	"extensionKind": [
+		"workspace"
+	],
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"main": "./extension.js",
+	"contributes": {
+		"configuration": {
+			"title": "Claude Usage Bar",
+			"properties": {
+				"claudeUsageBar.contextWindow": {
+					"type": "number",
+					"default": 1000000,
+					"description": "Taille de la fenêtre de contexte du modèle, en tokens, pour calculer le pourcentage de contexte."
+				},
+				"claudeUsageBar.showAgents": {
+					"type": "boolean",
+					"default": true,
+					"description": "Affiche le nombre de délégations aux sous-agents de la session en cours et combien travaillent en ce moment (détail par agent et par modèle au survol)."
+				},
+				"claudeUsageBar.usageRefreshSeconds": {
+					"type": "number",
+					"default": 120,
+					"minimum": 60,
+					"description": "Intervalle, en secondes, entre deux lectures des limites 5 h et semaine auprès d'Anthropic (60 au minimum)."
+				},
+				"claudeUsageBar.refreshSeconds": {
+					"type": "number",
+					"default": 30,
+					"description": "Fréquence de rafraîchissement, en secondes."
+				},
+				"claudeUsageBar.recapThreshold": {
+					"type": "number",
+					"default": 30,
+					"description": "Pourcentage de contexte à partir duquel le bouton « /clear possible » apparaît."
+				}
+			}
+		},
+		"commands": [
+			{
+				"command": "claudeUsageBar.recap",
+				"title": "Claude Usage Bar : rédiger le recap de la session"
+			}
+		]
+	},
+	"scripts": {
+		"test": "node --test"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/Rxdy/claude-usage-bar.git"
+	}
+}
