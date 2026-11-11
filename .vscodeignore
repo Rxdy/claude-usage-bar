@@ -1,0 +1,5 @@
+**/*.test.js
+.github/**
+.gitignore
+.vscodeignore
+package-lock.json

@@ -146,7 +146,7 @@ function activate(context) {
 
   // N'écrit dans la barre que ce qui a changé : pas de redessin (donc pas de scintillement) à valeur égale.
   const dernier = new Map();
-  function ecrire(el, { text, tooltip, color, fond }) {
+  function ecrireDirect(el, { text, tooltip, color, fond }) {
     const cle = JSON.stringify([text, tooltip, color || '', fond || '']);
     if (dernier.get(el) === cle) return;
     dernier.set(el, cle);
@@ -157,10 +157,39 @@ function activate(context) {
     el.show();
   }
 
+  // Disposition « unique » : contexte, 5 h et semaine tiennent dans un seul bloc, à la couleur du plus chargé.
+  const jauges = [elCtx, el5h, elSem];
+  const parties = new Map();
+  let unique = false;
+  function fusionner() {
+    const p = jauges.map((e) => parties.get(e)).filter(Boolean);
+    if (!p.length) return;
+    const pire = p.reduce((a, b) => ((b.n || 0) > (a.n || 0) ? b : a), p[0]);
+    ecrireDirect(elCtx, {
+      text: p.map((x) => x.text).join(NBSP.repeat(2)),
+      tooltip: p.map((x) => x.tooltip).join('\n\n'),
+      color: pire.color,
+      fond: p.find((x) => x.fond) ? p.find((x) => x.fond).fond : undefined,
+    });
+    for (const e of [el5h, elSem]) { e.hide(); dernier.delete(e); }
+  }
+  function ecrire(el, props) {
+    if (unique && jauges.includes(el)) { parties.set(el, props); fusionner(); return; }
+    ecrireDirect(el, props);
+  }
+  function appliquerDisposition(cfg) {
+    const voulu = cfg.get('layout') === 'unique';
+    if (voulu === unique) return;
+    unique = voulu;
+    parties.clear();
+    for (const e of jauges) { e.hide(); dernier.delete(e); }
+  }
+
   // Un symbole, un pourcentage de largeur fixe (3 chiffres), la couleur dit le niveau. Le reste va au survol.
   function afficher(el, icone, pct, marque, tooltip) {
     const n = niveau(pct);
     ecrire(el, {
+      n,
       text: `$(${icone}) ${String(pct).padStart(3, NBSP)}%${marque || ''}`,
       tooltip,
       color: n > 0 && pct < 95 ? DEGRADE[n - 1] : undefined,
@@ -170,6 +199,7 @@ function activate(context) {
 
   function maj() {
     const cfg = vscode.workspace.getConfiguration('claudeUsageBar');
+    appliquerDisposition(cfg);
     const session = derniereSession();
     const ctx = contexte(session, cfg.get('contextWindow') || 1000000);
     if (ctx) {
