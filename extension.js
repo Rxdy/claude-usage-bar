@@ -11,6 +11,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const agents = require('./agents');
 const usageApi = require('./usage');
+const { Projection } = require('./projection');
 
 const CLAUDE = path.join(os.homedir(), '.claude');
 // Script qui rédige le recap de session (hooks du /clear) ; le bouton « clear possible » n'existe que s'il est installé.
@@ -204,6 +205,24 @@ function activate(context) {
       }));
   }));
 
+  // Rythme d'usage (au survol) et alerte unique à 80 % puis 95 % par fenêtre.
+  const projections = { h5: new Projection(), sem: new Projection() };
+  const alertes = new Set();
+  const heure = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  function rythme(cle, us, nom, fin) {
+    const proj = projections[cle];
+    if (!us.ancien) proj.ajouter(Date.now() - us.age * 1000, us[cle], us[fin]);
+    // Le plus haut seuil franchi et pas encore signalé dans cette fenêtre ; les seuils inférieurs sont alors réputés signalés.
+    const franchi = [95, 80].find((seuil) => us[cle] >= seuil && !alertes.has(`${cle}:${us[fin]}:${seuil}`));
+    if (franchi && !us.ancien) {
+      for (const seuil of [95, 80]) if (seuil <= franchi) alertes.add(`${cle}:${us[fin]}:${seuil}`);
+      vscode.window.showWarningMessage(`Claude : ${nom} à ${us[cle]} %${us[fin] ? `, remise à zéro dans ${reste(us[fin])}` : ''}.`);
+    }
+    const e = proj.estimer(Date.now());
+    if (!e) return '';
+    return e.atteinteMs ? `\nAu rythme actuel : limite atteinte vers ${heure(e.atteinteMs)}` : `\nAu rythme actuel : environ ${e.finPct} % en fin de fenêtre`;
+  }
+
   // Limites 5 h et semaine. Sans valeur fiable, la barre le dit (« ? ») au lieu de disparaître ou de rester figée ;
   // une valeur ancienne est marquée « ~ » et datée au survol.
   function limites(us) {
@@ -214,8 +233,9 @@ function activate(context) {
         continue;
       }
       const reset = us[fin] ? `, remise à zéro dans ${reste(us[fin])}` : '';
+      const projete = rythme(cle, us, nom, fin);
       afficher(el, icone, us[cle], us.ancien ? '~' : '',
-        `${nom} : ${us[cle]} %${reset}\nLu ${age(us.age)}${us.ancien && us.erreur ? ` — lecture impossible depuis (${us.erreur.message})` : ''}`);
+        `${nom} : ${us[cle]} %${reset}${projete}\nLu ${age(us.age)}${us.ancien && us.erreur ? ` — lecture impossible depuis (${us.erreur.message})` : ''}`);
     }
   }
 
