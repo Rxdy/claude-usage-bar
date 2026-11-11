@@ -287,8 +287,30 @@ function activate(context) {
   };
 
   passer();
+
+  // Rafraîchissement immédiat : on surveille le dossier des journaux de session (inotify, aucune lecture tant que rien
+  // ne bouge). Un message réécrit le journal plusieurs fois de suite : on attend 1 s de calme avant de redessiner.
+  let veilleur = null;
+  let attente = null;
+  function surveiller() {
+    if (veilleur) { try { veilleur.close(); } catch (e) { /* déjà fermé */ } veilleur = null; }
+    const s_ = derniereSession();
+    if (!s_) return;
+    try {
+      veilleur = fs.watch(path.dirname(s_.f), { persistent: false }, (type, nom) => {
+        if (!nom || !String(nom).endsWith('.jsonl') || !vscode.window.state.focused) return;
+        clearTimeout(attente);
+        attente = setTimeout(passer, 1000);
+      });
+      veilleur.on('error', () => { veilleur = null; }); // le minuteur reste le filet de sécurité
+    } catch (e) { veilleur = null; }
+  }
+  surveiller();
+  context.subscriptions.push({ dispose: () => { clearTimeout(attente); if (veilleur) veilleur.close(); } });
+  context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(surveiller));
+
   // Fenêtre en arrière-plan : rien ne se lit ni ne se dessine ; un seul passage au retour.
-  const minuteur = setInterval(() => { if (vscode.window.state.focused) passer(); }, (config.get('refreshSeconds') || 30) * 1000);
+  const minuteur = setInterval(() => { if (vscode.window.state.focused) { if (!veilleur) surveiller(); passer(); } }, (config.get('refreshSeconds') || 30) * 1000);
   context.subscriptions.push({ dispose: () => clearInterval(minuteur) });
   context.subscriptions.push(vscode.window.onDidChangeWindowState((e) => { if (e.focused) passer(); }));
 }

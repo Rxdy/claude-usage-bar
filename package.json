@@ -2,7 +2,7 @@
 	"name": "claude-usage-bar",
 	"displayName": "Claude Usage Bar",
 	"description": "Contexte, limite 5 h, limite semaine, limite de la semaine (lues comme le fait Claude Code) et sous-agents utilisés de Claude Code dans la barre d'état, et un bouton « /clear possible » (recap de la session) à partir d'un seuil de contexte.",
-	"version": "0.10.0",
+	"version": "0.11.0",
 	"publisher": "local",
 	"engines": {
 		"vscode": "^1.80.0"
