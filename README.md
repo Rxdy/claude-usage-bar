@@ -1,23 +1,67 @@
 # Claude Usage Bar
 
-Extension VS Code locale : contexte de la session, limites 5 h et semaine de Claude Code, et sous-agents, dans la barre d'état. Un symbole et un pourcentage par bloc, la couleur indique le niveau ; le détail est au survol.
+Une petite extension VS Code qui garde sous les yeux ce que Claude Code consomme, sans quitter l'éditeur. Elle ne fait que lire : elle ne modifie rien et n'envoie rien ailleurs qu'à Anthropic, pour lire tes propres limites.
 
-| Symbole | Sens |
-|---|---|
-| `layers` | contexte de la session (tokens du dernier message / fenêtre) |
-| `clock` | limite des 5 heures |
-| `calendar` | limite de la semaine |
-| `organization` `pulse` | délégations aux sous-agents, et combien travaillent |
-| `history` | « /clear possible » : recap de session au-delà d'un seuil de contexte |
+## À quoi ça sert, concrètement
 
-Un `~` après le pourcentage signale une valeur ancienne ; `?` une lecture impossible.
+Quand on travaille des heures avec Claude Code, trois questions reviennent :
 
-## Données
-- Limites : `GET /api/oauth/usage` d'Anthropic avec le jeton de Claude Code (`~/.claude/.credentials.json`), au plus un appel par intervalle (120 s par défaut), recul après un 429 ou un jeton refusé. Le jeton n'est jamais écrit ni journalisé.
-- Contexte et sous-agents : journaux locaux `~/.claude/projects/<dossier>/*.jsonl`, lus de façon incrémentale et seulement s'ils ont changé.
+- **« Est-ce que ma conversation est devenue trop lourde ? »** Le bloc contexte montre quelle part de la fenêtre est remplie. Au-delà d'un seuil, un bouton propose de repartir à neuf sans rien perdre.
+- **« Combien me reste-t-il avant d'être bloqué ? »** Deux blocs suivent les limites d'usage, celle des 5 heures et celle de la semaine, avec le temps avant leur remise à zéro.
+- **« Est-ce que Claude délègue vraiment ? »** Un bloc compte les sous-agents appelés dans la session et ceux qui travaillent à l'instant.
+
+Chaque bloc tient en un symbole et un pourcentage ; la **couleur** dit le niveau (bleu, vert, ambre, orange, rouge) et le détail apparaît au survol.
+
+## Les services de l'extension
+
+| Bloc | Symbole | Ce que tu y vois | Au survol |
+|---|---|---|---|
+| Contexte | `layers` | Part de la fenêtre de contexte utilisée par la session en cours | Nombre exact de tokens |
+| Limite 5 h | `clock` | Pourcentage de la limite des 5 heures | Temps avant remise à zéro, **rythme d'usage** (« limite atteinte vers 17:40 ») et âge de la lecture |
+| Limite semaine | `calendar` | Pourcentage de la limite hebdomadaire | Idem |
+| Sous-agents | `organization` `pulse` | Nombre de délégations de la session, et combien sont actives | Détail par agent et par modèle |
+| Recap | `history` | Apparaît au-delà d'un seuil de contexte : « /clear possible » | Clic : rédige et ouvre un résumé de la session |
+
+### Alertes
+Une notification apparaît **une seule fois par fenêtre** quand une limite franchit 80 %, puis 95 %. Une limite à 95 % passe aussi la barre en fond d'alerte.
+
+### Rythme d'usage
+Après une dizaine de minutes de recul, le survol d'une limite estime si elle sera atteinte avant sa remise à zéro (et à quelle heure) ou à quel pourcentage tu finiras la fenêtre.
+
+### Valeurs anciennes ou indisponibles
+Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si elle n'a pas pu être lue, la barre affiche `?` et réessaie seule. Elle ne présente jamais une vieille valeur comme actuelle.
+
+## Réglages
+
+| Réglage | Défaut | Rôle |
+|---|---|---|
+| `claudeUsageBar.layout` | `separe` | `separe` : un bloc par jauge. `unique` : un seul bloc, à la couleur de la jauge la plus chargée |
+| `claudeUsageBar.contextWindow` | 1 000 000 | Taille de la fenêtre de contexte du modèle, en tokens |
+| `claudeUsageBar.showAgents` | `true` | Affiche le bloc sous-agents |
+| `claudeUsageBar.recapThreshold` | 30 | % de contexte à partir duquel « /clear possible » apparaît |
+| `claudeUsageBar.refreshSeconds` | 30 | Rafraîchissement local (secours : les changements de session sont suivis en direct) |
+| `claudeUsageBar.usageRefreshSeconds` | 120 | Intervalle entre deux lectures des limites auprès d'Anthropic (60 minimum) |
+
+## D'où viennent les données, et ce qui reste privé
+
+- **Limites 5 h et semaine** : une requête `GET /api/oauth/usage` à Anthropic avec le jeton de connexion de Claude Code (`~/.claude/.credentials.json`), comme le fait Claude Code lui-même. Au plus un appel par intervalle, avec recul après un refus de débit ou un jeton refusé. **Le jeton n'est jamais écrit** (ni dans le cache, ni dans les journaux, ni dans les messages d'erreur).
+- **Contexte et sous-agents** : lus **en local** dans les journaux de session `~/.claude/projects/<dossier>/*.jsonl`, de façon incrémentale et seulement quand ils changent.
+- Aucun autre service, aucune télémétrie.
+
+## Installation
+
+- **Avec Nix** (`nix-config`) : l'extension est un input du flake, empaquetée par home-manager.
+- **Avec un fichier `.vsix`** : télécharge-le depuis les [releases](../../releases) ou depuis l'image ghcr (voir plus bas), puis `code --install-extension claude-usage-bar-X.Y.Z.vsix`.
 
 ## Développement
+
 ```
-npm test   # node --test, aucune dépendance
+npm test        # node --test, aucune dépendance
 ```
-Installation : packagée par Nix (`nix-config`), ou dossier copié dans `~/.vscode/extensions/local.claude-usage-bar`.
+
+Le workflow : branche → PR vers `dev` (tests + `.vsix` en artefact, qu'on installe à la main pour essayer) → PR vers `main`. Un tag `vX.Y.Z` publie la release et pousse le `.vsix` sur ghcr. Le tag doit correspondre à la version de `package.json`.
+
+Récupérer un `.vsix` depuis ghcr (nécessite [ORAS](https://oras.land)) :
+```
+oras pull ghcr.io/rxdy/claude-usage-bar:0.11.0
+```
