@@ -2,7 +2,7 @@
 	"name": "claude-usage-bar",
 	"displayName": "Claude Usage Bar",
 	"description": "Contexte, limite 5 h, limite semaine, limite de la semaine (lues comme le fait Claude Code) et sous-agents utilisés de Claude Code dans la barre d'état, et un bouton « /clear possible » (recap de la session) à partir d'un seuil de contexte.",
-	"version": "0.11.0",
+	"version": "0.12.0",
 	"publisher": "local",
 	"engines": {
 		"vscode": "^1.80.0"
@@ -37,7 +37,7 @@
 				"claudeUsageBar.refreshSeconds": {
 					"type": "number",
 					"default": 30,
-					"description": "Fréquence de rafraîchissement, en secondes."
+					"description": "Filet de sécurité, en secondes : un passage à ce rythme même sans changement détecté (les sessions sont suivies en direct, que la fenêtre ait le focus ou non)."
 				},
 				"claudeUsageBar.recapThreshold": {
 					"type": "number",
@@ -63,6 +63,10 @@
 			{
 				"command": "claudeUsageBar.recap",
 				"title": "Claude Usage Bar : rédiger le recap de la session"
+			},
+			{
+				"command": "claudeUsageBar.rafraichir",
+				"title": "Claude Usage Bar : relire les limites maintenant"
 			}
 		]
 	},

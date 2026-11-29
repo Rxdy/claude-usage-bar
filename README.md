@@ -29,7 +29,16 @@ Une notification apparaît **une seule fois par fenêtre** quand une limite fran
 Après une dizaine de minutes de recul, le survol d'une limite estime si elle sera atteinte avant sa remise à zéro (et à quelle heure) ou à quel pourcentage tu finiras la fenêtre.
 
 ### Valeurs anciennes ou indisponibles
-Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si elle n'a pas pu être lue, la barre affiche `?` et réessaie seule. Elle ne présente jamais une vieille valeur comme actuelle.
+Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si elle n'a pas pu être lue, la barre affiche `?` et réessaie seule. Elle ne présente jamais une vieille valeur comme actuelle. **Clic sur une limite** : relecture immédiate (une toutes les 10 s au plus).
+
+### Fiabilité
+- **Toujours à jour, même sans le focus** : la barre suit la session en direct quand Claude tourne dans un autre terminal ou que VS Code est sur un second écran.
+- **Pendant que Claude écrit**, au plus un rafraîchissement par seconde : une écriture continue ne bloque jamais l'affichage.
+- **Reconnexion seule** : après une coupure réseau, réessai sous 15 s, puis 30 s, 60 s… jusqu'à l'intervalle normal. À la sortie de veille, relecture immédiate. Si Claude Code renouvelle sa connexion après un refus, on réessaie aussitôt.
+- **Plusieurs fenêtres VS Code** : une seule lecture auprès d'Anthropic par intervalle, partagée par toutes (fichier `~/.claude/usage-bar-cache.json`) ; une pause imposée par Anthropic (`Retry-After`) vaut pour toutes.
+- **Largeur fixe** : les pourcentages sont complétés par une espace de la largeur d'un chiffre et la place du `~` est toujours réservée, la barre ne saute pas.
+- **Le contexte ne disparaît pas** derrière une très grosse sortie d'outil : la dernière valeur de la session est gardée.
+- **Réglages appliqués aussitôt**, sans recharger VS Code.
 
 ## Réglages
 
@@ -39,12 +48,12 @@ Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si el
 | `claudeUsageBar.contextWindow` | 1 000 000 | Taille de la fenêtre de contexte du modèle, en tokens |
 | `claudeUsageBar.showAgents` | `true` | Affiche le bloc sous-agents |
 | `claudeUsageBar.recapThreshold` | 30 | % de contexte à partir duquel « /clear possible » apparaît |
-| `claudeUsageBar.refreshSeconds` | 30 | Rafraîchissement local (secours : les changements de session sont suivis en direct) |
+| `claudeUsageBar.refreshSeconds` | 30 | Filet de sécurité : un passage à ce rythme même sans changement détecté (les sessions sont suivies en direct) |
 | `claudeUsageBar.usageRefreshSeconds` | 120 | Intervalle entre deux lectures des limites auprès d'Anthropic (60 minimum) |
 
 ## D'où viennent les données, et ce qui reste privé
 
-- **Limites 5 h et semaine** : une requête `GET /api/oauth/usage` à Anthropic avec le jeton de connexion de Claude Code (`~/.claude/.credentials.json`), comme le fait Claude Code lui-même. Au plus un appel par intervalle, avec recul après un refus de débit ou un jeton refusé. **Le jeton n'est jamais écrit** (ni dans le cache, ni dans les journaux, ni dans les messages d'erreur).
+- **Limites 5 h et semaine** : une requête `GET /api/oauth/usage` à Anthropic avec le jeton de connexion de Claude Code (`~/.claude/.credentials.json`), comme le fait Claude Code lui-même. Au plus un appel par intervalle, toutes fenêtres confondues, avec pause après un refus de débit (le délai demandé par Anthropic) ou un jeton refusé. **Le jeton n'est jamais écrit** (ni dans le cache, ni dans les journaux, ni dans les messages d'erreur).
 - **Contexte et sous-agents** : lus **en local** dans les journaux de session `~/.claude/projects/<dossier>/*.jsonl`, de façon incrémentale et seulement quand ils changent.
 - Aucun autre service, aucune télémétrie.
 
