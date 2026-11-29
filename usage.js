@@ -120,13 +120,14 @@ function mtime(f) {
 class Suivi {
   constructor({
     dossierClaude, intervalleMs = 120000, maintenant = () => Date.now(), appel = demander,
-    reculReseauMs = RECUL_RESEAU_MS, id = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`,
+    reculReseauMs = RECUL_RESEAU_MS, forcageMinMs = FORCAGE_MIN_MS, id = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`,
   } = {}) {
     this.dossier = dossierClaude;
     this.intervalleMs = Math.max(60000, intervalleMs);
     this.maintenant = maintenant;
     this.appel = appel;
     this.reculReseauMs = reculReseauMs;
+    this.forcageMinMs = forcageMinMs;
     this.id = id;
     this.valeur = null;      // dernière valeur connue : { h5, sem, a } (a : ms epoch de la lecture)
     this.erreur = null;      // dernier échec : { code, message }
@@ -186,7 +187,7 @@ class Suivi {
     const recent = this.valeur && t - this.valeur.a < this.intervalleMs && t >= this.valeur.a;
     const fenetreFinie = this._fenetreFinie(t);
     let ok;
-    if (forcer) ok = t - this.dernierAppel >= FORCAGE_MIN_MS;
+    if (forcer) ok = t - this.dernierAppel >= this.forcageMinMs;
     else if (fenetreFinie) ok = t - this.dernierAppel >= 60000; // une fenêtre vient de se terminer : on relit tout de suite
     else ok = t >= this.prochain && !recent;
     if (!ok) return Promise.resolve();

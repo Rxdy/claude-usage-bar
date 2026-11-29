@@ -40,37 +40,39 @@ function fauxVscode(espace, config) {
         return it;
       },
       onDidChangeWindowState: abonnement(ecouteurs.focus),
-      showWarningMessage() {}, withProgress() {}, showTextDocument() {},
+      avertissements: [],
+      showWarningMessage(m) { this.avertissements.push(m); }, withProgress(o, fn) { return fn(); }, showTextDocument() {},
     },
     workspace: {
       workspaceFolders: [{ uri: { fsPath: espace } }],
       getConfiguration: () => ({ get: (k) => config[k] }),
       onDidChangeConfiguration: abonnement(ecouteurs.config),
       onDidChangeWorkspaceFolders: abonnement(ecouteurs.dossiers),
-      openTextDocument: async () => ({}),
+      ouverts: [],
+      async openTextDocument(f) { this.ouverts.push(f); return {}; },
     },
     commands: { registerCommand(nom, fn) { commandes.set(nom, fn); return { dispose() {} }; } },
   };
 }
 
 // Un poste simulé : dossier Claude, connexion, dossier de travail et son journal de session.
-function poste({ config = {}, appel = async () => corps() } = {}) {
-  const claude = fs.mkdtempSync(path.join(os.tmpdir(), 'cub-ext-claude-'));
+function poste({ config = {}, appel = async () => corps(), ...options } = {}) {
+  const claude = options.claude || fs.mkdtempSync(path.join(os.tmpdir(), 'cub-ext-claude-'));
   fs.writeFileSync(path.join(claude, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'jeton-de-test', expiresAt: Date.now() + 3600e3 } }));
-  const espace = fs.mkdtempSync(path.join(os.tmpdir(), 'cub-ext-espace-'));
+  const espace = options.espace || fs.mkdtempSync(path.join(os.tmpdir(), 'cub-ext-espace-'));
   const projet = path.join(claude, 'projects', espace.replace(/[^A-Za-z0-9]/g, '-'));
   fs.mkdirSync(projet, { recursive: true });
   const journal = path.join(projet, 'session.jsonl');
-  fs.writeFileSync(journal, assistant(100000) + '\n');
+  if (!options.garderJournal) fs.writeFileSync(journal, options.journal || assistant(100000) + '\n');
   const vs = fauxVscode(espace, { refreshSeconds: 30, usageRefreshSeconds: 120, contextWindow: 1000000, showAgents: true, recapThreshold: 30, layout: 'separe', ...config });
   vs.claude = claude;
   vscodeCourant = vs;
   delete require.cache[require.resolve('./extension')];
   const ext = require('./extension');
   const context = { subscriptions: [] };
-  ext.activate(context, { dossierClaude: claude, appel, rafaleMs: 150, reculReseauMs: 150, recap: path.join(claude, 'pas-de-recap') });
+  ext.activate(context, { dossierClaude: claude, appel, rafaleMs: 150, reculReseauMs: 150, forcageMinMs: 100, recap: options.recap || path.join(claude, 'pas-de-recap') });
   const arreter = () => { for (const s of context.subscriptions) s.dispose(); };
-  return { vs, journal, arreter, ctx: () => vs.el('Claude : contexte'), h5: () => vs.el('Claude : limite 5 h'), sem: () => vs.el('Claude : limite semaine') };
+  return { vs, claude, espace, journal, arreter, ctx: () => vs.el('Claude : contexte'), h5: () => vs.el('Claude : limite 5 h'), sem: () => vs.el('Claude : limite semaine') };
 }
 
 async function attendre(condition, delaiMs = 4000, message = 'condition jamais remplie') {
@@ -132,8 +134,7 @@ test('clic sur une limite : relecture immédiate', async () => {
   try {
     await attendre(() => p.h5().text.includes('30%'));
     valeur = 31;
-    await pause(10);
-    await new Promise((r) => setTimeout(r, 10050)); // un forçage au plus toutes les 10 s
+    await pause(120); // au-delà de l'intervalle minimal entre deux forçages (100 ms dans ce test, 10 s en vrai)
     await p.vs.commandes.get('claudeUsageBar.rafraichir')();
     await attendre(() => p.h5().text.includes('31%'), 1000, 'le clic n’a pas relu la limite');
   } finally { p.arreter(); }
@@ -188,5 +189,105 @@ test('session créée après le démarrage : prise en compte sans recharger', as
     await pause(20);
     fs.writeFileSync(nouvelle, assistant(730000) + '\n');
     await attendre(() => p.ctx().text.includes('73%'), 3000, 'la nouvelle session n’a pas été suivie');
+  } finally { p.arreter(); }
+});
+
+// ---- 0.13.0 ----
+
+test('alerte à 80 % : une seule notification pour deux fenêtres VS Code, et pas de nouvelle après rechargement', async () => {
+  const a = poste({ appel: async () => corps(86, 10) });
+  let b;
+  try {
+    await attendre(() => a.h5().text.includes('86%'));
+    b = poste({ claude: a.claude, espace: a.espace, garderJournal: true, appel: async () => corps(86, 10) });
+    await attendre(() => b.h5().text.includes('86%'));
+    await pause(100);
+    const total = a.vs.window.avertissements.length + b.vs.window.avertissements.length;
+    assert.strictEqual(total, 1, `notifications : ${[...a.vs.window.avertissements, ...b.vs.window.avertissements].join(' / ')}`);
+    assert.match(a.vs.window.avertissements[0], /Limite 5 h à 86 %/);
+  } finally { a.arreter(); if (b) b.arreter(); }
+});
+
+test('rythme d’usage : le survol estime l’heure à laquelle la limite sera atteinte', async () => {
+  const p = poste({ config: { refreshSeconds: 0.2 }, appel: async () => { throw new ErreurUsage('reseau', 'x'); } });
+  try {
+    const cache = path.join(p.claude, 'usage-bar-cache.json');
+    const fin = Math.floor(Date.now() / 1000) + 4 * 3600;
+    // deux lectures partagées à 14 minutes d'écart : 20 % puis 40 %
+    fs.writeFileSync(cache, JSON.stringify({ h5: { pct: 20, fin }, sem: { pct: 5, fin: null }, a: Date.now() - 14 * 60000 }));
+    await attendre(() => p.h5().text.includes('20%'));
+    fs.writeFileSync(cache, JSON.stringify({ h5: { pct: 40, fin }, sem: { pct: 5, fin: null }, a: Date.now() }));
+    await attendre(() => /limite atteinte vers \d\d:\d\d/.test(p.h5().tooltip || ''), 2000, `pas d’estimation : ${p.h5().tooltip}`);
+  } finally { p.arreter(); }
+});
+
+test('bouton recap : visible au-delà du seuil, le clic rédige le recap et l’ouvre', async () => {
+  const dossierScript = fs.mkdtempSync(path.join(os.tmpdir(), 'cub-recap-'));
+  const script = path.join(dossierScript, 'recap-session');
+  const sortie = path.join(dossierScript, 'recap.md');
+  fs.writeFileSync(script, `#!/bin/sh\necho "# recap" > "${sortie}"\necho "${sortie}"\n`, { mode: 0o755 });
+  const p = poste({ recap: script, journal: assistant(450000) + '\n' });
+  try {
+    const recap = () => p.vs.el('Claude : recap');
+    await attendre(() => recap().visible && recap().text.includes('/clear possible'), 2000);
+    await p.vs.commandes.get('claudeUsageBar.recap')();
+    await attendre(() => p.vs.workspace.ouverts.includes(sortie), 3000, 'le recap n’a pas été ouvert');
+  } finally { p.arreter(); }
+});
+
+test('bouton recap : caché sous le seuil, ou si le script n’est pas installé', async () => {
+  const p = poste(); // 10 % de contexte, pas de script
+  try {
+    await attendre(() => p.ctx().text.includes('10%'));
+    assert.strictEqual(p.vs.el('Claude : recap').visible, false);
+  } finally { p.arreter(); }
+});
+
+test('deux Claude en parallèle dans le même dossier : la barre reste sur sa session', async () => {
+  // L'autre session existe déjà (née plus de 2 s avant que la session suivie n'écrive) : ce n'est pas un /clear.
+  const claude = fs.mkdtempSync(path.join(os.tmpdir(), 'cub-ext-claude-'));
+  const espace = fs.mkdtempSync(path.join(os.tmpdir(), 'cub-ext-espace-'));
+  const projet = path.join(claude, 'projects', espace.replace(/[^A-Za-z0-9]/g, '-'));
+  fs.mkdirSync(projet, { recursive: true });
+  const autre = path.join(projet, 'autre.jsonl');
+  fs.writeFileSync(autre, assistant(900000) + '\n');
+  if (!fs.statSync(autre).birthtimeMs) return; // système sans date de création : cas couvert par sessions.test.js
+  await pause(2200);
+  const p = poste({ claude, espace, config: { refreshSeconds: 0.2 } });
+  try {
+    await attendre(() => p.ctx().text.includes('10%'));
+    for (let i = 0; i < 8; i++) {
+      fs.appendFileSync(autre, assistant(900000) + '\n'); // l'autre Claude écrit…
+      if (i % 2) fs.appendFileSync(p.journal, assistant(110000) + '\n'); // …la session suivie aussi
+      await pause(80);
+    }
+    await pause(300);
+    assert.ok(p.ctx().text.includes('11%'), `a sauté sur l’autre session : ${p.ctx().text}`);
+    assert.match(p.ctx().tooltip, /1 autre\(s\) session\(s\) active\(s\)/);
+  } finally { p.arreter(); }
+});
+
+test('/clear : la barre passe tout de suite à la nouvelle session', async () => {
+  const p = poste({ config: { refreshSeconds: 0.2 } });
+  try {
+    await attendre(() => p.ctx().text.includes('10%'));
+    const nouvelle = path.join(path.dirname(p.journal), 'apres-clear.jsonl');
+    fs.writeFileSync(nouvelle, assistant(30000) + '\n');
+    await attendre(() => p.ctx().text.includes('\u2007\u20073%'), 2000, `pas passée à la nouvelle session : ${JSON.stringify(p.ctx().historique)}`);
+  } finally { p.arreter(); }
+});
+
+test('journal de 40 Mo : le démarrage ne fige pas VS Code et le compte des délégations finit juste', async () => {
+  const ligneAgent = JSON.stringify({ type: 'assistant', message: { model: 'claude-sonnet-5-5', usage: { input_tokens: 1 }, content: [{ type: 'tool_use', name: 'Agent', input: { subagent_type: 'trouve' } }] } }) + '\n';
+  const bourrage = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'b'.repeat(200000) }] } }) + '\n';
+  let contenu = '';
+  for (let i = 0; i < 200; i++) contenu += ligneAgent + bourrage;
+  const debut = Date.now();
+  const p = poste({ journal: contenu + assistant(100000) + '\n' });
+  const duree = Date.now() - debut;
+  try {
+    assert.ok(duree < 400, `activation trop longue : ${duree} ms`);
+    const ag = () => p.vs.el('Claude : sous-agents');
+    await attendre(() => ag().text.includes('$(organization) 200'), 6000, `compte final faux : ${ag().text}`);
   } finally { p.arreter(); }
 });

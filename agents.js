@@ -27,20 +27,40 @@ function compter(etat, ligne) {
   }
 }
 
+const MORCEAU = 1 << 20;      // lecture par morceaux de 1 Mo : jamais un journal entier en mémoire
+const BUDGET = 8 * MORCEAU;    // au plus 8 Mo par passage : un journal de 90 Mo ne fige pas VS Code
+
 // Lit les nouvelles lignes complètes de `fichier` et met `etat` à jour. Un fichier qui rétrécit repart de zéro.
-function lire(fichier, etat) {
+// Au plus `budget` octets par appel : s'il en reste, `etat.enRetard` vaut true et l'appel suivant continue.
+function lire(fichier, etat, { morceau = MORCEAU, budget = BUDGET } = {}) {
   const taille = fs.statSync(fichier).size;
   if (taille < etat.offset) etat = vide();
+  etat.enRetard = false;
   if (taille === etat.offset) return etat;
-  const buf = Buffer.alloc(taille - etat.offset);
   const fd = fs.openSync(fichier, 'r');
-  try { fs.readSync(fd, buf, 0, buf.length, etat.offset); } finally { fs.closeSync(fd); }
-  const texte = buf.toString('utf8');
-  const fin = texte.lastIndexOf('\n');
-  if (fin < 0) return etat; // ligne encore incomplète
-  const complet = texte.slice(0, fin);
-  etat.offset += Buffer.byteLength(complet, 'utf8') + 1;
-  for (const l of complet.split('\n')) compter(etat, l);
+  try {
+    const debut = etat.offset;
+    let pos = etat.offset;
+    let reste = Buffer.alloc(0);   // début de ligne pas encore terminée, commencé à etat.offset
+    let lus = 0;
+    while (pos < taille) {
+      // Budget atteint : on s'arrête dès qu'au moins une ligne entière a été traitée dans ce passage (la ligne
+      // commencée sera relue au suivant). Une ligne plus grosse que le budget est lue jusqu'au bout.
+      if (lus >= budget && etat.offset > debut) { etat.enRetard = true; break; }
+      const n = Math.min(morceau, taille - pos);
+      const buf = Buffer.alloc(n);
+      const recu = fs.readSync(fd, buf, 0, n, pos);
+      if (recu <= 0) break;
+      pos += recu;
+      lus += recu;
+      const tout = reste.length ? Buffer.concat([reste, buf.subarray(0, recu)]) : buf.subarray(0, recu);
+      const fin = tout.lastIndexOf(0x0a);
+      if (fin < 0) { reste = tout; continue; } // ligne plus longue qu'un morceau : on continue de l'assembler
+      for (const l of tout.subarray(0, fin).toString('utf8').split('\n')) compter(etat, l);
+      etat.offset += fin + 1;
+      reste = tout.subarray(fin + 1);
+    }
+  } finally { fs.closeSync(fd); }
   return etat;
 }
 
@@ -76,4 +96,4 @@ function detail(etat) {
   ].join('\n');
 }
 
-module.exports = { vide, lire, compter, agreger, total, detail, actifs };
+module.exports = { vide, lire, compter, agreger, total, detail, actifs, MORCEAU, BUDGET };

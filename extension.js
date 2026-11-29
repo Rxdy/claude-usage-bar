@@ -22,6 +22,8 @@ const { Projection } = require('./projection');
 const { Contexte } = require('./contexte');
 const aff = require('./affichage');
 const { regrouper, veilleDetectee } = require('./cadence');
+const { choisir } = require('./sessions');
+const { Alertes } = require('./alertes');
 
 const NBSP = ' ';
 
@@ -35,21 +37,21 @@ function dossierProjet(claude) {
   return dossier ? path.join(claude, 'projects', dossier.replace(/[^A-Za-z0-9]/g, '-')) : null;
 }
 
-// Dernier journal de session du dossier ouvert : { f, size, mtime } ou null. Un seul readdir+stat par passage.
-function derniereSession(claude) {
+// Journaux de session du dossier ouvert : [{ f, size, mtime, naissance }]. Un seul readdir + un stat par fichier.
+function sessionsDuDossier(claude) {
   try {
     const projet = dossierProjet(claude);
-    if (!projet) return null;
-    let meilleur = null;
+    if (!projet) return [];
+    const liste = [];
     for (const n of fs.readdirSync(projet)) {
       if (!n.endsWith('.jsonl')) continue;
       const f = path.join(projet, n);
       let st;
       try { st = fs.statSync(f); } catch (e) { continue; } // supprimé entre readdir et stat
-      if (!meilleur || st.mtimeMs > meilleur.mtime) meilleur = { f, size: st.size, mtime: st.mtimeMs };
+      liste.push({ f, size: st.size, mtime: st.mtimeMs, naissance: st.birthtimeMs || 0 });
     }
-    return meilleur;
-  } catch (e) { return null; }
+    return liste;
+  } catch (e) { return []; }
 }
 
 function dossierSousAgents(session) {
@@ -76,6 +78,7 @@ function sousAgents(session) {
     } catch (err) { /* aucun sous-agent lancé */ }
     const r = agents.agreger(e, secondaires);
     r.actifs = agents.actifs(dossier);
+    r.enRetard = e.enRetard || secondaires.some((s) => s.enRetard); // gros journal pas encore lu jusqu'au bout
     return r;
   } catch (err) { return null; }
 }
@@ -149,13 +152,20 @@ function activate(context, deps = {}) {
     for (const e of jauges) cacher(e);
   }
 
+  let suivie = null; // session suivie : on y reste tant qu'elle vit (sessions.js)
   function maj() {
     const cfg = vscode.workspace.getConfiguration('claudeUsageBar');
     appliquerDisposition(cfg);
-    const session = derniereSession(CLAUDE);
-    const ctx = ctxLecteur.lire(session, cfg.get('contextWindow') || 1000000);
+    const choix = choisir(suivie, sessionsDuDossier(CLAUDE));
+    const session = choix.session;
+    suivie = session;
+    const fenetre = cfg.get('contextWindow') || 1000000;
+    const ctx = ctxLecteur.lire(session, fenetre);
     if (ctx) {
-      ecrire(elCtx, { ...aff.jauge('layers', ctx.pct), tooltip: `Contexte : ${ctx.tokens.toLocaleString('fr-FR')} tokens (${ctx.pct} %)` });
+      const lignes = [`Contexte : ${ctx.tokens.toLocaleString('fr-FR')} tokens (${ctx.pct} %)`];
+      if (ctx.tokens > fenetre) lignes.push(`Plus que la fenêtre réglée (${fenetre.toLocaleString('fr-FR')} tokens) : vérifie le réglage claudeUsageBar.contextWindow.`);
+      if (choix.autresActives) lignes.push(`${choix.autresActives} autre(s) session(s) active(s) dans ce dossier : la barre suit celle-ci.`);
+      ecrire(elCtx, { ...aff.jauge('layers', ctx.pct), tooltip: lignes.join('\n') });
     } else {
       ecrire(elCtx, { ...aff.jaugeVide('layers', '–'), tooltip: 'Contexte : aucune session dans ce dossier' });
     }
@@ -190,15 +200,13 @@ function activate(context, deps = {}) {
 
   // Rythme d'usage (au survol) et alerte unique à 80 % puis 95 % par fenêtre.
   const projections = { h5: new Projection(), sem: new Projection() };
-  const alertes = new Set();
+  const alertes = new Alertes(CLAUDE); // une notification par seuil, toutes fenêtres confondues (alertes.js)
   const heure = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   function rythme(cle, us, nom, fin) {
     const proj = projections[cle];
     if (!us.ancien) proj.ajouter(us.lu, us[cle], us[fin]); // l'heure exacte de la lecture : jamais deux fois le même relevé
-    // Le plus haut seuil franchi et pas encore signalé dans cette fenêtre ; les seuils inférieurs sont alors réputés signalés.
-    const franchi = [95, 80].find((seuil) => us[cle] >= seuil && !alertes.has(`${cle}:${us[fin]}:${seuil}`));
-    if (franchi && !us.ancien) {
-      for (const seuil of [95, 80]) if (seuil <= franchi) alertes.add(`${cle}:${us[fin]}:${seuil}`);
+    // Le plus haut seuil franchi et pas encore signalé dans cette fenêtre de limite, par aucune fenêtre VS Code.
+    if (!us.ancien && alertes.aSignaler(cle, us[cle], us[fin])) {
       vscode.window.showWarningMessage(`Claude : ${nom} à ${us[cle]} %${us[fin] ? `, remise à zéro dans ${aff.reste(us[fin])}` : ''}.`);
     }
     const e = proj.estimer(Date.now());
@@ -234,8 +242,12 @@ function activate(context, deps = {}) {
     if (!e) { cacher(elAg); return; }
     // Toujours affiché, même à 0 : voir que rien n'a été délégué est une information.
     const a = e.actifs || 0;
-    ecrire(elAg, { text: `$(organization) ${agents.total(e)}${a ? ` $(pulse) ${a}` : ''}`, tooltip: agents.detail(e) });
+    const enCours = e.enRetard ? '\n(lecture du journal en cours…)' : '';
+    ecrire(elAg, { text: `$(organization) ${agents.total(e)}${a ? ` $(pulse) ${a}` : ''}`, tooltip: agents.detail(e) + enCours });
+    // Gros journal lu par tranches : on enchaîne vite le passage suivant, sans bloquer VS Code entre deux tranches.
+    if (e.enRetard && !suite) suite = setTimeout(() => { suite = null; passer(); }, 50);
   }
+  let suite = null;
 
   const config = () => vscode.workspace.getConfiguration('claudeUsageBar');
   suivi = new usageApi.Suivi({
@@ -243,6 +255,7 @@ function activate(context, deps = {}) {
     intervalleMs: (config().get('usageRefreshSeconds') || 120) * 1000,
     ...(deps.appel ? { appel: deps.appel } : {}),
     ...(deps.reculReseauMs ? { reculReseauMs: deps.reculReseauMs } : {}),
+    ...(deps.forcageMinMs ? { forcageMinMs: deps.forcageMinMs } : {}),
   });
 
   // Un seul passage : rendu local, puis lecture éventuelle des limites (au plus une fois par intervalle), puis rendu.
@@ -308,6 +321,7 @@ function activate(context, deps = {}) {
     dispose: () => {
       actif = false;
       clearInterval(minuteur);
+      clearTimeout(suite);
       rafale.annuler();
       for (const w of veilleurs.values()) { try { w.close(); } catch (e) { /* déjà fermé */ } }
       veilleurs.clear();

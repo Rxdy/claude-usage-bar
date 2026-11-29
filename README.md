@@ -23,7 +23,7 @@ Chaque bloc tient en un symbole et un pourcentage ; la **couleur** dit le niveau
 | Recap | `history` | Apparaît au-delà d'un seuil de contexte : « /clear possible » | Clic : rédige et ouvre un résumé de la session |
 
 ### Alertes
-Une notification apparaît **une seule fois par fenêtre** quand une limite franchit 80 %, puis 95 %. Une limite à 95 % passe aussi la barre en fond d'alerte.
+Une notification apparaît **une seule fois par fenêtre de limite**, toutes fenêtres VS Code confondues, quand une limite franchit 80 %, puis 95 %. Une limite à 95 % passe aussi la barre en fond d'alerte.
 
 ### Rythme d'usage
 Après une dizaine de minutes de recul, le survol d'une limite estime si elle sera atteinte avant sa remise à zéro (et à quelle heure) ou à quel pourcentage tu finiras la fenêtre.
@@ -39,6 +39,10 @@ Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si el
 - **Largeur fixe** : les pourcentages sont complétés par une espace de la largeur d'un chiffre et la place du `~` est toujours réservée, la barre ne saute pas.
 - **Le contexte ne disparaît pas** derrière une très grosse sortie d'outil : la dernière valeur de la session est gardée.
 - **Réglages appliqués aussitôt**, sans recharger VS Code.
+- **Gros journaux** : une session de 90 Mo est lue par tranches de 8 Mo au plus (moins de 30 ms chacune), VS Code ne se fige jamais.
+- **Une alerte, pas trois** : les notifications à 80 % et 95 % sont données une seule fois, toutes fenêtres VS Code confondues, même après un rechargement.
+- **Deux Claude dans le même dossier** : la barre reste sur la session qu'elle suit au lieu de sauter de l'une à l'autre ; elle passe tout de suite à la nouvelle après un `/clear`. Le survol signale l'autre session active.
+- **Messages internes ignorés** : un message `<synthetic>` de Claude Code (interruption, erreur) ne fait plus tomber le contexte à 0 %.
 
 ## Réglages
 
