@@ -1,0 +1,73 @@
+# CD, selon bam : fusion dans staging ou main. On ne construit rien : on reprend le .vsix construit sur dev.
+#   staging : tag « staging » ; on installe ce .vsix à la main pour l'essayer (la recette d'une extension, c'est le poste)
+#   main    : release GitHub vX.Y.Z avec ce même fichier, tags « prod » et « vX.Y.Z »
+name: Promotion
+
+on:
+  push:
+    branches: [staging, main]
+
+concurrency:
+  group: promotion-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  promouvoir:
+    name: Promouvoir vers ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      ARTEFACT: ghcr.io/rxdy/claude-usage-bar
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+
+      - name: 1. Sélection du .vsix de ce code
+        id: code
+        run: |
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          e=$(scripts/livraison.sh empreinte)
+          scripts/livraison.sh attendre "$e"
+          if [ "$GITHUB_REF_NAME" = main ] && [ "$(scripts/livraison.sh digest staging)" != "$(scripts/livraison.sh digest "$e")" ]; then
+            echo "::error::$e n'est pas le .vsix validé en recette : refus de le publier."
+            exit 1
+          fi
+          v=$(jq -r .version package.json)
+          if [ "$GITHUB_REF_NAME" = main ] && gh release view "v$v" >/dev/null 2>&1; then
+            echo "::error::La release v$v existe déjà. Monter la version dans package.json (PR vers dev), puis promouvoir."
+            exit 1
+          fi
+          { echo "empreinte=$e"; echo "version=$v"; } >> "$GITHUB_OUTPUT"
+
+      - name: 2. Vérification du fichier
+        env:
+          E: ${{ steps.code.outputs.empreinte }}
+          V: ${{ steps.code.outputs.version }}
+        run: |
+          mkdir verification && cd verification
+          oras pull "$ARTEFACT:$E"
+          unzip -q claude-usage-bar.vsix -d contenu
+          test "$(jq -r .version contenu/extension/package.json)" = "$V"
+          for f in extension usage affichage contexte cadence sessions alertes agents projection; do test -s "contenu/extension/$f.js"; done
+          ! ls contenu/extension/*.test.js 2>/dev/null
+          echo "$E : .vsix $V complet"
+
+      - name: 3. Tags et release
+        env:
+          E: ${{ steps.code.outputs.empreinte }}
+          V: ${{ steps.code.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            cp verification/claude-usage-bar.vsix "claude-usage-bar-$V.vsix"
+            gh release create "v$V" "claude-usage-bar-$V.vsix" --target "$GITHUB_SHA" --title "v$V" --generate-notes
+            oras tag "$ARTEFACT:$E" prod "v$V"
+          else
+            oras tag "$ARTEFACT:$E" staging
+            echo "En recette : oras pull $ARTEFACT:staging, puis code --install-extension claude-usage-bar.vsix"
+          fi

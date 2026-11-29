@@ -1,0 +1,32 @@
+# Retour arrière, selon bam : « prod » revient sur une version déjà publiée, sans rien reconstruire.
+name: Retour arrière
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à remettre en production (ex. 0.12.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  revenir:
+    name: Revenir à ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      ARTEFACT: ghcr.io/rxdy/claude-usage-bar
+      V: ${{ inputs.version }}
+    steps:
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - name: Remettre prod
+        env:
+          JETON: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$JETON" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          oras manifest fetch "$ARTEFACT:v$V" >/dev/null || { echo "::error::Aucune version v$V publiée"; exit 1; }
+          oras tag "$ARTEFACT:v$V" prod
+          echo "prod = v$V"

@@ -1,0 +1,74 @@
+# Chemin des branches, selon bam : branches enfants → dev → staging → main.
+# Reprend le contrôle de gouvernance (branche-source.yml) en acceptant tous les préfixes de bam, pas seulement feature/*.
+name: Flux de branches
+
+on:
+  pull_request:
+    branches: [dev, staging, main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Branche source autorisée
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier la branche source
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: |
+          case "$BASE" in
+            dev)     ok=false; case "$HEAD" in feature/* | fix/* | refactor/* | test/* | docs/* | ci/* | chore/* | dependabot/*) ok=true ;; esac
+                     attendu='feature/*, fix/*, refactor/*, test/*, docs/*, ci/*, chore/* ou dependabot/*' ;;
+            staging) ok=false; [ "$HEAD" = dev ] && ok=true; attendu=dev ;;
+            main)    ok=false; [ "$HEAD" = staging ] && ok=true; attendu=staging ;;
+          esac
+          if [ "$ok" != true ]; then
+            echo "::error::« $HEAD » ne peut pas être fusionnée dans « $BASE ». Seule $attendu est acceptée."
+            exit 1
+          fi
+          echo "$HEAD → $BASE autorisé"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.base_ref != 'dev'
+        with:
+          fetch-depth: 0
+      - name: La cible ne contient rien d'absent de la source
+        if: github.base_ref != 'dev'
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: |
+          # les merge commits des promotions précédentes sont ignorés
+          if [ -n "$(git log --no-merges --format=%H "origin/$HEAD..origin/$BASE")" ]; then
+            echo "::error::« $BASE » contient des commits absents de « $HEAD » : ils doivent d'abord passer par dev."
+            git log --no-merges --oneline "origin/$HEAD..origin/$BASE"
+            exit 1
+          fi
+
+  recette:
+    name: Validé en recette
+    # vers main seulement : le code proposé doit être celui qui porte le tag staging
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - name: Comparer avec la recette
+        env:
+          JETON: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$JETON" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          e=$(scripts/livraison.sh empreinte)
+          if ! scripts/livraison.sh existe staging || [ "$(scripts/livraison.sh digest staging)" != "$(scripts/livraison.sh digest "$e" 2>/dev/null)" ]; then
+            echo "::error::Le code proposé ($e) n'est pas celui validé en recette. Attendre que la promotion de staging soit verte."
+            exit 1
+          fi
+          echo "$e est bien celui de la recette"

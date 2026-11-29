@@ -23,13 +23,26 @@ Chaque bloc tient en un symbole et un pourcentage ; la **couleur** dit le niveau
 | Recap | `history` | Apparaît au-delà d'un seuil de contexte : « /clear possible » | Clic : rédige et ouvre un résumé de la session |
 
 ### Alertes
-Une notification apparaît **une seule fois par fenêtre** quand une limite franchit 80 %, puis 95 %. Une limite à 95 % passe aussi la barre en fond d'alerte.
+Une notification apparaît **une seule fois par fenêtre de limite**, toutes fenêtres VS Code confondues, quand une limite franchit 80 %, puis 95 %. Une limite à 95 % passe aussi la barre en fond d'alerte.
 
 ### Rythme d'usage
 Après une dizaine de minutes de recul, le survol d'une limite estime si elle sera atteinte avant sa remise à zéro (et à quelle heure) ou à quel pourcentage tu finiras la fenêtre.
 
 ### Valeurs anciennes ou indisponibles
-Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si elle n'a pas pu être lue, la barre affiche `?` et réessaie seule. Elle ne présente jamais une vieille valeur comme actuelle.
+Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si elle n'a pas pu être lue, la barre affiche `?` et réessaie seule. Elle ne présente jamais une vieille valeur comme actuelle. **Clic sur une limite** : relecture immédiate (une toutes les 10 s au plus).
+
+### Fiabilité
+- **Toujours à jour, même sans le focus** : la barre suit la session en direct quand Claude tourne dans un autre terminal ou que VS Code est sur un second écran.
+- **Pendant que Claude écrit**, au plus un rafraîchissement par seconde : une écriture continue ne bloque jamais l'affichage.
+- **Reconnexion seule** : après une coupure réseau, réessai sous 15 s, puis 30 s, 60 s… jusqu'à l'intervalle normal. À la sortie de veille, relecture immédiate. Si Claude Code renouvelle sa connexion après un refus, on réessaie aussitôt.
+- **Plusieurs fenêtres VS Code** : une seule lecture auprès d'Anthropic par intervalle, partagée par toutes (fichier `~/.claude/usage-bar-cache.json`) ; une pause imposée par Anthropic (`Retry-After`) vaut pour toutes.
+- **Largeur fixe** : les pourcentages sont complétés par une espace de la largeur d'un chiffre et la place du `~` est toujours réservée, la barre ne saute pas.
+- **Le contexte ne disparaît pas** derrière une très grosse sortie d'outil : la dernière valeur de la session est gardée.
+- **Réglages appliqués aussitôt**, sans recharger VS Code.
+- **Gros journaux** : une session de 90 Mo est lue par tranches de 8 Mo au plus (moins de 30 ms chacune), VS Code ne se fige jamais.
+- **Une alerte, pas trois** : les notifications à 80 % et 95 % sont données une seule fois, toutes fenêtres VS Code confondues, même après un rechargement.
+- **Deux Claude dans le même dossier** : la barre reste sur la session qu'elle suit au lieu de sauter de l'une à l'autre ; elle passe tout de suite à la nouvelle après un `/clear`. Le survol signale l'autre session active.
+- **Messages internes ignorés** : un message `<synthetic>` de Claude Code (interruption, erreur) ne fait plus tomber le contexte à 0 %.
 
 ## Réglages
 
@@ -39,12 +52,12 @@ Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si el
 | `claudeUsageBar.contextWindow` | 1 000 000 | Taille de la fenêtre de contexte du modèle, en tokens |
 | `claudeUsageBar.showAgents` | `true` | Affiche le bloc sous-agents |
 | `claudeUsageBar.recapThreshold` | 30 | % de contexte à partir duquel « /clear possible » apparaît |
-| `claudeUsageBar.refreshSeconds` | 30 | Rafraîchissement local (secours : les changements de session sont suivis en direct) |
+| `claudeUsageBar.refreshSeconds` | 30 | Filet de sécurité : un passage à ce rythme même sans changement détecté (les sessions sont suivies en direct) |
 | `claudeUsageBar.usageRefreshSeconds` | 120 | Intervalle entre deux lectures des limites auprès d'Anthropic (60 minimum) |
 
 ## D'où viennent les données, et ce qui reste privé
 
-- **Limites 5 h et semaine** : une requête `GET /api/oauth/usage` à Anthropic avec le jeton de connexion de Claude Code (`~/.claude/.credentials.json`), comme le fait Claude Code lui-même. Au plus un appel par intervalle, avec recul après un refus de débit ou un jeton refusé. **Le jeton n'est jamais écrit** (ni dans le cache, ni dans les journaux, ni dans les messages d'erreur).
+- **Limites 5 h et semaine** : une requête `GET /api/oauth/usage` à Anthropic avec le jeton de connexion de Claude Code (`~/.claude/.credentials.json`), comme le fait Claude Code lui-même. Au plus un appel par intervalle, toutes fenêtres confondues, avec pause après un refus de débit (le délai demandé par Anthropic) ou un jeton refusé. **Le jeton n'est jamais écrit** (ni dans le cache, ni dans les journaux, ni dans les messages d'erreur).
 - **Contexte et sous-agents** : lus **en local** dans les journaux de session `~/.claude/projects/<dossier>/*.jsonl`, de façon incrémentale et seulement quand ils changent.
 - Aucun autre service, aucune télémétrie.
 
@@ -59,9 +72,24 @@ Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si el
 npm test        # node --test, aucune dépendance
 ```
 
-Le workflow : branche → PR vers `dev` (tests + `.vsix` en artefact, qu'on installe à la main pour essayer) → PR vers `main`. Un tag `vX.Y.Z` publie la release et pousse le `.vsix` sur ghcr. Le tag doit correspondre à la version de `package.json`.
+La livraison suit [bam](https://github.com/Rxdy/bam), la pipeline de référence : `feature/…`, `fix/…`, `ci/…` → `dev` → `staging` → `main`.
 
-Récupérer un `.vsix` depuis ghcr (nécessite [ORAS](https://oras.land)) :
+| Étape | Workflow | Ce qui se passe |
+|---|---|---|
+| PR vers `dev` | `ci.yml`, `flux.yml` | syntaxe, tests, construction du `.vsix` ; branche source autorisée |
+| Fusion dans `dev` | `construction.yml` | `.vsix` construit **une seule fois**, rangé sur ghcr sous `claude-usage-bar:c-<empreinte>`, tag `dev` |
+| Fusion dans `staging` | `promotion.yml` | même fichier vérifié, tag `staging` : on l'installe pour l'essayer |
+| PR vers `main` | `flux.yml` | refusée si le code n'est pas celui validé en recette |
+| Fusion dans `main` | `promotion.yml` | release GitHub `vX.Y.Z` avec ce même fichier, tags `prod` et `vX.Y.Z` |
+| À la demande | `retour-arriere.yml` | remet `prod` sur une version précédente |
+| Chaque lundi | `nettoyage.yml` | supprime les `.vsix` non promus de plus de 14 jours |
+
+**Poser une version** : monter `version` dans `package.json` par une PR vers `dev`. La promotion vers `main` refuse une version déjà publiée.
+
+Essayer la version en recette, ou installer celle de production (nécessite [ORAS](https://oras.land)) :
 ```
-oras pull ghcr.io/rxdy/claude-usage-bar:0.11.0
+oras pull ghcr.io/rxdy/claude-usage-bar:staging    # ou :prod, ou :v0.13.0
+code --install-extension claude-usage-bar.vsix
 ```
+
+Écart à bam : la recette d'une extension est le poste de travail, pas un serveur ; la vérification automatique porte sur le contenu du `.vsix` (version, modules présents, aucun test embarqué).

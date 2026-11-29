@@ -1,35 +1,24 @@
+# CI, selon bam : sur chaque PR vers dev, avant la fusion. L'extension n'a qu'un « service » : toujours impacté.
 name: CI
 
 on:
-    pull_request:
-        branches: [dev, main]
-    push:
-        branches: [dev, main]
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
 
 jobs:
-    test:
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-node@v4
-              with:
-                  node-version: 22
-            - run: node --check extension.js
-            - run: npm test
-
-    # Le « staging » de cette extension : un .vsix installable à la main, produit à chaque PR et push sur dev.
-    # Pas d'environnement à part : l'extension tourne sur ton poste, pas sur un serveur.
-    build:
-        needs: test
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-node@v4
-              with:
-                  node-version: 22
-            - run: npx --yes @vscode/vsce@3.2.1 package --no-dependencies --out claude-usage-bar.vsix
-            - uses: actions/upload-artifact@v4
-              with:
-                  name: claude-usage-bar-vsix
-                  path: claude-usage-bar.vsix
-                  retention-days: 14
+  verifier:
+    name: Tests et paquet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Syntaxe des modules
+        run: for f in *.js; do node --check "$f"; done
+      - run: npm test
+      - name: Le .vsix se construit
+        run: npx --yes @vscode/vsce@3.2.1 package --no-dependencies --out claude-usage-bar.vsix
