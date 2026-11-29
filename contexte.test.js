@@ -76,3 +76,9 @@ test('Contexte : ne relit pas un journal inchangé', () => {
 test('Contexte : sans session, rien', () => {
   assert.strictEqual(new Contexte().lire(null, 1000), null);
 });
+
+test('lireTokens : un message <synthetic> (interruption, erreur) à 0 token ne fait pas tomber le contexte à 0 %', () => {
+  const synthetique = JSON.stringify({ type: 'assistant', message: { model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } });
+  const f = journal([assistant(612000), synthetique]);
+  assert.strictEqual(lireTokens(f, fs.statSync(f).size), 612000);
+});

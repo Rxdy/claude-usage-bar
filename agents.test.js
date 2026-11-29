@@ -103,3 +103,44 @@ test('le détail annonce les agents actifs', () => {
   e.actifs = 2;
   assert.match(detail(e), /2 actif\(s\) maintenant/);
 });
+
+// ---- 0.13.0 : gros journaux ----
+
+test('lecture par morceaux : même résultat qu’en une fois, lignes à cheval sur deux morceaux comprises', () => {
+  let contenu = '';
+  for (let i = 0; i < 300; i++) contenu += assistant('claude-sonnet-5-5', i % 3 ? [{ type: 'text', text: 'x'.repeat(i * 7) }] : appel(`agent-${i % 4}`));
+  const f = fichier(contenu);
+  const enUneFois = lire(f, vide(), { morceau: 1 << 30, budget: 1 << 30 });
+  const parMorceaux = lire(f, vide(), { morceau: 333, budget: 1 << 30 });
+  assert.deepStrictEqual(parMorceaux.agents, enUneFois.agents);
+  assert.deepStrictEqual(parMorceaux.modeles, enUneFois.modeles);
+  assert.strictEqual(parMorceaux.offset, fs.statSync(f).size);
+});
+
+test('budget par passage : un gros journal est lu en plusieurs passages, sans rien perdre ni compter deux fois', () => {
+  let contenu = '';
+  // lignes de longueurs variées : les morceaux ne tombent presque jamais pile sur une fin de ligne
+  for (let i = 0; i < 200; i++) contenu += assistant('claude-sonnet-5-5', [...appel('trouve'), { type: 'text', text: 'z'.repeat((i * 37) % 251) }]);
+  const f = fichier(contenu);
+  let e = lire(f, vide(), { morceau: 1000, budget: 3000 });
+  assert.strictEqual(e.enRetard, true, 'pas tout lu d’un coup');
+  let passages = 1;
+  while (e.enRetard) { e = lire(f, e, { morceau: 1000, budget: 3000 }); passages++; }
+  assert.ok(passages > 3, `${passages} passages`);
+  assert.strictEqual(total(e), 200);
+});
+
+test('une ligne plus grosse que le budget finit quand même par être lue', () => {
+  const geante = assistant('claude-sonnet-5-5', [{ type: 'text', text: 'y'.repeat(50000) }, ...appel('logs')]);
+  const f = fichier(geante + assistant('claude-sonnet-5-5', appel('trouve')));
+  let e = vide();
+  for (let i = 0; i < 100 && (i === 0 || e.enRetard); i++) e = lire(f, e, { morceau: 4096, budget: 8192 });
+  assert.deepStrictEqual(e.agents, { logs: 1, trouve: 1 });
+});
+
+test('caractères accentués coupés entre deux morceaux : aucun octet perdu', () => {
+  const f = fichier(assistant('claude-sonnet-5-5', [{ type: 'text', text: 'é'.repeat(5000) }]) + assistant('claude-sonnet-5-5', appel('Explore')));
+  const e = lire(f, vide(), { morceau: 777, budget: 1 << 30 });
+  assert.deepStrictEqual(e.agents, { Explore: 1 });
+  assert.strictEqual(e.offset, fs.statSync(f).size);
+});

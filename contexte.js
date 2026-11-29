@@ -20,7 +20,9 @@ function lireTokens(fichier, taille) {
         if (!lignes[i].includes('"usage"')) continue;
         let d; try { d = JSON.parse(lignes[i]); } catch (e) { continue; }
         const u = d && d.type === 'assistant' && !d.isSidechain && d.message && d.message.usage;
-        if (u) return (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+        if (!u || d.message.model === '<synthetic>') continue; // message écrit par Claude Code lui-même (interruption, erreur) : 0 token, pas un vrai contexte
+        const total = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+        if (total > 0) return total;
       }
       if (lu >= taille) break;
     }
