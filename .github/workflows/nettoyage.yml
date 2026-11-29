@@ -1,0 +1,37 @@
+# Nettoyage, selon bam : chaque lundi, suppression des archives non promues (ni dev, staging, prod ni vX.Y.Z)
+# de plus de 14 jours. Lancé à la main, il est en essai par défaut : il liste sans supprimer.
+name: Nettoyage
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      essai:
+        description: "Lister sans supprimer"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  nettoyer:
+    name: Supprimer les .vsix non promus
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ESSAI: ${{ github.event_name == 'workflow_dispatch' && inputs.essai || false }}
+    steps:
+      - name: Nettoyer
+        run: |
+          limite=$(date -u -d '-14 days' +%FT%TZ)
+          api=/users/Rxdy/packages/container/claude-usage-bar/versions
+          gh api --paginate "$api" --jq '.[] | {id, tags: .metadata.container.tags, maj: .updated_at}' | jq -c --arg l "$limite" \
+            'select((.tags | any(test("^(dev|staging|prod|v?[0-9]+\\.[0-9]+\\.[0-9]+)$")) | not) and .maj < $l)' |
+            while read -r v; do
+              echo "suppression : $(jq -r '(.tags | join(",")) + " " + .maj' <<<"$v") (essai : $ESSAI)"
+              [ "$ESSAI" = true ] || gh api -X DELETE "$api/$(jq -r .id <<<"$v")" >/dev/null
+            done

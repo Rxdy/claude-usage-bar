@@ -72,9 +72,24 @@ Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si el
 npm test        # node --test, aucune dépendance
 ```
 
-Le workflow : branche → PR vers `dev` (tests + `.vsix` en artefact, qu'on installe à la main pour essayer) → PR vers `main`. Un tag `vX.Y.Z` publie la release et pousse le `.vsix` sur ghcr. Le tag doit correspondre à la version de `package.json`.
+La livraison suit [bam](https://github.com/Rxdy/bam), la pipeline de référence : `feature/…`, `fix/…`, `ci/…` → `dev` → `staging` → `main`.
 
-Récupérer un `.vsix` depuis ghcr (nécessite [ORAS](https://oras.land)) :
+| Étape | Workflow | Ce qui se passe |
+|---|---|---|
+| PR vers `dev` | `ci.yml`, `flux.yml` | syntaxe, tests, construction du `.vsix` ; branche source autorisée |
+| Fusion dans `dev` | `construction.yml` | `.vsix` construit **une seule fois**, rangé sur ghcr sous `claude-usage-bar:c-<empreinte>`, tag `dev` |
+| Fusion dans `staging` | `promotion.yml` | même fichier vérifié, tag `staging` : on l'installe pour l'essayer |
+| PR vers `main` | `flux.yml` | refusée si le code n'est pas celui validé en recette |
+| Fusion dans `main` | `promotion.yml` | release GitHub `vX.Y.Z` avec ce même fichier, tags `prod` et `vX.Y.Z` |
+| À la demande | `retour-arriere.yml` | remet `prod` sur une version précédente |
+| Chaque lundi | `nettoyage.yml` | supprime les `.vsix` non promus de plus de 14 jours |
+
+**Poser une version** : monter `version` dans `package.json` par une PR vers `dev`. La promotion vers `main` refuse une version déjà publiée.
+
+Essayer la version en recette, ou installer celle de production (nécessite [ORAS](https://oras.land)) :
 ```
-oras pull ghcr.io/rxdy/claude-usage-bar:0.11.0
+oras pull ghcr.io/rxdy/claude-usage-bar:staging    # ou :prod, ou :v0.13.0
+code --install-extension claude-usage-bar.vsix
 ```
+
+Écart à bam : la recette d'une extension est le poste de travail, pas un serveur ; la vérification automatique porte sur le contenu du `.vsix` (version, modules présents, aucun test embarqué).

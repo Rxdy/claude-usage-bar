@@ -1,0 +1,49 @@
+# Fusion dans dev : on construit le .vsix UNE fois et on le range sur GHCR, sous son empreinte.
+# C'est le seul endroit où l'on construit : staging et main reprennent ce fichier (promotion.yml).
+name: Construction
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: construction
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  construire:
+    name: Construire le .vsix
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      ARTEFACT: ghcr.io/rxdy/claude-usage-bar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Construire et ranger le .vsix
+        env:
+          JETON: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$JETON" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          e=$(scripts/livraison.sh empreinte)
+          if scripts/livraison.sh existe "$e"; then
+            echo "$e déjà construit, réutilisé"
+          else
+            npm test
+            npx --yes @vscode/vsce@3.2.1 package --no-dependencies --out claude-usage-bar.vsix
+            oras push "$ARTEFACT:$e" claude-usage-bar.vsix:application/vnd.vscode.vsix \
+              --artifact-type application/vnd.vscode.vsix \
+              --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --annotation "org.opencontainers.image.version=$(node -p "require('./package.json').version")"
+          fi
+          oras tag "$ARTEFACT:$e" dev
