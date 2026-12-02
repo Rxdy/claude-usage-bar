@@ -51,7 +51,7 @@ Une valeur de plus de 15 minutes est suivie d'un `~` et datée au survol ; si el
 | `claudeUsageBar.layout` | `separe` | `separe` : un bloc par jauge. `unique` : un seul bloc, à la couleur de la jauge la plus chargée |
 | `claudeUsageBar.contextWindow` | 1 000 000 | Taille de la fenêtre de contexte du modèle, en tokens |
 | `claudeUsageBar.showAgents` | `true` | Affiche le bloc sous-agents |
-| `claudeUsageBar.recapThreshold` | 30 | % de contexte à partir duquel « /clear possible » apparaît |
+| `claudeUsageBar.recapThreshold` | 15 | % de contexte à partir duquel « /clear possible » apparaît |
 | `claudeUsageBar.refreshSeconds` | 30 | Filet de sécurité : un passage à ce rythme même sans changement détecté (les sessions sont suivies en direct) |
 | `claudeUsageBar.usageRefreshSeconds` | 120 | Intervalle entre deux lectures des limites auprès d'Anthropic (60 minimum) |
 

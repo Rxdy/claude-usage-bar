@@ -60,3 +60,14 @@ test('age : formulations', () => {
   assert.strictEqual(aff.age(600), 'il y a 10 min');
   assert.strictEqual(aff.age(3 * 3600), 'il y a 3 h');
 });
+
+test('jauge de contexte : rouge dès 15 %, échelle plus serrée que celle des limites', () => {
+  const c = (p) => aff.jauge('layers', p, { contexte: true });
+  assert.strictEqual(c(0).color, undefined);
+  assert.strictEqual(c(3).color, aff.DEGRADE[0]);
+  assert.strictEqual(c(6).color, aff.DEGRADE[1]);
+  assert.strictEqual(c(10).color, aff.DEGRADE[2]);
+  assert.strictEqual(c(13).color, aff.DEGRADE[3]);
+  for (const p of [15, 17, 20, 50]) assert.strictEqual(c(p).color, aff.DEGRADE[4], String(p));
+  assert.strictEqual(aff.jauge('clock', 15).color, aff.DEGRADE[0]); // les limites gardent l'échelle par 20 %
+});

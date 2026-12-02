@@ -14,6 +14,17 @@ function niveau(pct) {
   return pct > 0 ? Math.max(1, Math.min(5, Math.round(pct / 20))) : 0;
 }
 
+// Contexte : la fenêtre est grande (1 M) mais la session coûte cher bien avant qu'elle soit pleine.
+// Le rouge commence donc à 15 % (150 000 tokens) : c'est l'heure du /clear, pas celle de la panique.
+const SEUILS_CONTEXTE = [0, 5, 8, 12, 15]; // début des niveaux 1 (bleu) à 5 (rouge)
+
+function niveauContexte(pct) {
+  if (!(pct > 0)) return 0;
+  let n = 1;
+  SEUILS_CONTEXTE.forEach((s, i) => { if (pct >= s) n = i + 1; });
+  return n;
+}
+
 // Un pourcentage sur 3 caractères de largeur chiffre : «   5», «  42», « 100». Borné à 0..999.
 function troisChiffres(pct) {
   const n = Math.max(0, Math.min(999, Math.round(Number(pct) || 0)));
@@ -21,8 +32,8 @@ function troisChiffres(pct) {
 }
 
 // « $(clock)  42% » + repère. `ancien` : la valeur date, on l'indique par « ~ ».
-function jauge(icone, pct, { ancien = false } = {}) {
-  const n = niveau(pct);
+function jauge(icone, pct, { ancien = false, contexte = false } = {}) {
+  const n = contexte ? niveauContexte(pct) : niveau(pct);
   return {
     n,
     text: `$(${icone}) ${troisChiffres(pct)}%${ancien ? '~' : REPERE_VIDE}`,
@@ -53,4 +64,4 @@ function age(secondes) {
   return m < 90 ? `il y a ${m} min` : `il y a ${Math.round(m / 60)} h`;
 }
 
-module.exports = { CHIFFRE, DEGRADE, niveau, troisChiffres, jauge, jaugeVide, reste, age };
+module.exports = { CHIFFRE, DEGRADE, SEUILS_CONTEXTE, niveau, niveauContexte, troisChiffres, jauge, jaugeVide, reste, age };
