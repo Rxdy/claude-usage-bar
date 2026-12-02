@@ -165,11 +165,11 @@ function activate(context, deps = {}) {
       const lignes = [`Contexte : ${ctx.tokens.toLocaleString('fr-FR')} tokens (${ctx.pct} %)`];
       if (ctx.tokens > fenetre) lignes.push(`Plus que la fenêtre réglée (${fenetre.toLocaleString('fr-FR')} tokens) : vérifie le réglage claudeUsageBar.contextWindow.`);
       if (choix.autresActives) lignes.push(`${choix.autresActives} autre(s) session(s) active(s) dans ce dossier : la barre suit celle-ci.`);
-      ecrire(elCtx, { ...aff.jauge('layers', ctx.pct), tooltip: lignes.join('\n') });
+      ecrire(elCtx, { ...aff.jauge('layers', ctx.pct, { contexte: true }), tooltip: lignes.join('\n') });
     } else {
       ecrire(elCtx, { ...aff.jaugeVide('layers', '–'), tooltip: 'Contexte : aucune session dans ce dossier' });
     }
-    recap(ctx, cfg.get('recapThreshold') || 30);
+    recap(ctx, cfg.get('recapThreshold') || 15);
     limites(usage());
     majAgents(cfg, session);
     surveiller(session);
